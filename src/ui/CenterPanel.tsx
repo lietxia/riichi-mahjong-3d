@@ -48,8 +48,8 @@ export function CenterPanel({
           <span className="badge badge--sticks">供托 {view.riichiSticks}</span>
         </div>
         <div className="center__remaining">
-          <span className="muted">余牌</span>
           <strong>{view.remainingTiles}</strong>
+          <span className="muted">余牌</span>
         </div>
       </div>
 
@@ -67,7 +67,7 @@ export function CenterPanel({
             {view.doraIndicators.length === 0 ? (
               <span className="muted">—</span>
             ) : (
-              view.doraIndicators.map((code, index) => <Tile key={`${code}-${index}`} code={code} size="xs" />)
+              view.doraIndicators.map((code, index) => <Tile key={`${code}-${index}`} code={code} size="sm" />)
             )}
           </div>
         </div>

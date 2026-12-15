@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { resolveDiscardAction } from '../core/legal';
 import type { LegalPrompt, TableView } from '../core/types';
-import { TILE, buildTileSlots, handCenter, riverCenter, wallSource, type TileSlot } from './layout';
+import { LAYOUT, TILE, buildTileSlots, handCenter, riverCenter, seatToWorld, wallSource, type TileSlot } from './layout';
 import {
   createConsoleTexture,
   getTileFaceTexture,
@@ -20,6 +20,7 @@ export interface TableSceneCallbacks {
 interface TileRecord {
   group: THREE.Group;
   body: THREE.Mesh;
+  backBody: THREE.Mesh;
   face: THREE.Mesh;
   back: THREE.Mesh;
   active: boolean;
@@ -102,10 +103,10 @@ function createRoundedSlabGeometry(
   return geometry;
 }
 
-function createTileGeometry(): { geometry: THREE.BufferGeometry; frontZ: number; backZ: number } {
+/** 生成半厚度的牌体薄片，用于前白后绿的双层牌结构。 */
+function createTileSlabGeometry(thickness: number, bevel: number): { geometry: THREE.BufferGeometry; frontZ: number; backZ: number } {
   const shape = roundedRectShape(TILE.W, TILE.H, 0.09);
-  const bevel = 0.035;
-  const innerDepth = TILE.T - bevel * 2;
+  const innerDepth = Math.max(0.01, thickness - bevel * 2);
   const geometry = new THREE.ExtrudeGeometry(shape, {
     depth: innerDepth,
     bevelEnabled: true,
@@ -144,11 +145,12 @@ export class TableScene {
   private tileFaceTextures = new Map<string, THREE.CanvasTexture>();
   private environmentRT: any = null;
 
-  private tileBodyGeometry!: THREE.BufferGeometry;
+  private tileFrontGeometry!: THREE.BufferGeometry;
+  private tileBackGeometry!: THREE.BufferGeometry;
   private tileFaceGeometry!: THREE.PlaneGeometry;
   private tileFrontZ = 0;
   private tileBackZ = 0;
-  private tileBodyMaterial!: THREE.MeshStandardNodeMaterial;
+  private tileFrontMaterial!: THREE.MeshStandardNodeMaterial;
   private tileBackMaterial!: THREE.MeshStandardNodeMaterial;
   private faceMaterials = new Map<string, THREE.MeshBasicNodeMaterial>();
   private tilePool: TileRecord[] = [];
@@ -238,7 +240,7 @@ export class TableScene {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.38;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.className = 'table3d-webgl-canvas';
@@ -337,7 +339,8 @@ export class TableScene {
     if (!this.renderer || (this.renderer as any).isWebGPURenderer !== true) return;
     try {
       const envScene = new THREE.Scene();
-      envScene.background = new THREE.Color(0x0a1210);
+      // 明亮环境是金属发亮的关键：金属没有漫反射，只反射环境。
+      envScene.background = new THREE.Color(0x39463f);
       const panel = (
         color: number,
         intensity: number,
@@ -354,18 +357,18 @@ export class TableScene {
         mesh.rotation.set(rotation[0], rotation[1], rotation[2]);
         envScene.add(mesh);
       };
-      panel(0xfff2dd, 2.4, 16, 16, [0, 10, 0], [Math.PI / 2, 0, 0]);
-      panel(0xffb46b, 1.4, 12, 7, [0, 4, 11], [0, Math.PI, 0]);
-      panel(0x4fd1c5, 1.7, 12, 7, [-11, 4, 0], [0, Math.PI / 2, 0]);
-      panel(0xff7a59, 1.3, 12, 7, [11, 4, 0], [0, -Math.PI / 2, 0]);
-      panel(0x2a6b5a, 0.8, 16, 12, [0, 4, -11], [0, 0, 0]);
-      panel(0x050a08, 0.25, 20, 20, [0, -6, 0], [-Math.PI / 2, 0, 0]);
+      panel(0xfffaf0, 6.5, 18, 18, [0, 10, 0], [Math.PI / 2, 0, 0]);
+      panel(0xffd9ad, 3.6, 12, 7, [0, 4, 11], [0, Math.PI, 0]);
+      panel(0x9fffe6, 4.0, 12, 7, [-11, 4, 0], [0, Math.PI / 2, 0]);
+      panel(0xffb08a, 3.2, 12, 7, [11, 4, 0], [0, -Math.PI / 2, 0]);
+      panel(0x86c9ae, 2.2, 16, 12, [0, 4, -11], [0, 0, 0]);
+      panel(0x445d52, 1.2, 20, 20, [0, -6, 0], [-Math.PI / 2, 0, 0]);
 
       const pmrem = new THREE.PMREMGenerator(this.renderer as any);
       const target = pmrem.fromScene(envScene, 0.04);
       this.environmentRT = target;
       this.scene.environment = target.texture;
-      this.scene.environmentIntensity = 0.95;
+      this.scene.environmentIntensity = 1.65;
       pmrem.dispose();
 
       envScene.traverse((object) => {
@@ -513,6 +516,19 @@ export class TableScene {
     felt.receiveShadow = true;
     this.scene.add(felt);
 
+    // 王牌区标记：座位 0 右端 7 墩下方铺一条金色细带，与活牌山明显区分。
+    const deadCount = LAYOUT.wallDeadStacks;
+    const deadCenterX =
+      (LAYOUT.wallDeadStackStart + (deadCount - 1) / 2 - (LAYOUT.wallStacks - 1) / 2) * LAYOUT.wallGap;
+    const deadMarkerGeo = this.trackGeometry(
+      new THREE.PlaneGeometry(deadCount * LAYOUT.wallGap + 0.12, TILE.T + 0.28),
+    );
+    const deadMarker = new THREE.Mesh(deadMarkerGeo, gold);
+    deadMarker.rotation.x = -Math.PI / 2;
+    const markerPos = seatToWorld(0, deadCenterX, 0.009, LAYOUT.wallDist);
+    deadMarker.position.set(markerPos[0], markerPos[1], markerPos[2]);
+    this.scene.add(deadMarker);
+
     // 四边桌框
     const railLong = this.trackGeometry(createRoundedSlabGeometry(18.8, 0.8, 0.42, 0.35, 0.03));
     const railShort = this.trackGeometry(createRoundedSlabGeometry(0.8, 17.2, 0.42, 0.35, 0.03));
@@ -657,25 +673,38 @@ export class TableScene {
   }
 
   private setupTiles(): void {
-    const tileGeo = createTileGeometry();
-    this.tileBodyGeometry = this.trackGeometry(tileGeo.geometry);
-    this.tileFrontZ = tileGeo.frontZ;
-    this.tileBackZ = tileGeo.backZ;
+    // 实体日麻牌是两层粘合：正面象牙白/银白，背面纯绿；侧面因此半白半绿。
+    const slabT = TILE.T / 2;
+    const bevel = 0.022;
+    const frontSlab = createTileSlabGeometry(slabT, bevel);
+    frontSlab.geometry.translate(0, 0, slabT / 2);
+    const backSlab = createTileSlabGeometry(slabT, bevel);
+    backSlab.geometry.translate(0, 0, -slabT / 2);
+    this.tileFrontGeometry = this.trackGeometry(frontSlab.geometry);
+    this.tileBackGeometry = this.trackGeometry(backSlab.geometry);
+    this.tileFrontZ = slabT;
+    this.tileBackZ = -slabT;
     this.tileFaceGeometry = this.trackGeometry(new THREE.PlaneGeometry(TILE.W - 0.06, TILE.H - 0.06));
-    this.tileBodyMaterial = this.trackMaterial(
+    // 正面：明亮银白金属，靠强环境贴图提亮，避免深灰。
+    this.tileFrontMaterial = this.trackMaterial(
       new THREE.MeshStandardNodeMaterial({
-        color: 0xdfe4ea,
-        roughness: 0.26,
-        metalness: 0.9,
-        envMapIntensity: 1.15,
+        color: 0xf7f9fb,
+        roughness: 0.22,
+        metalness: 0.68,
+        envMapIntensity: 1.6,
+        emissive: 0x1a2026,
+        emissiveIntensity: 0.22,
       }),
     );
+    // 背面：纯绿色，保留轻微金属光泽但不发灰。
     this.tileBackMaterial = this.trackMaterial(
       new THREE.MeshStandardNodeMaterial({
-        color: 0x1c5648,
-        roughness: 0.34,
-        metalness: 0.82,
-        envMapIntensity: 0.95,
+        color: 0x0f9b63,
+        roughness: 0.32,
+        metalness: 0.42,
+        envMapIntensity: 1.2,
+        emissive: 0x083a23,
+        emissiveIntensity: 0.3,
       }),
     );
   }
@@ -700,22 +729,28 @@ export class TableScene {
 
   private createTileRecord(): TileRecord {
     const group = new THREE.Group();
-    const body = new THREE.Mesh(this.tileBodyGeometry, this.tileBodyMaterial);
+    const body = new THREE.Mesh(this.tileFrontGeometry, this.tileFrontMaterial);
     body.castShadow = true;
     body.receiveShadow = true;
-    const face = new THREE.Mesh(this.tileFaceGeometry, this.tileBackMaterial);
+    const backBody = new THREE.Mesh(this.tileBackGeometry, this.tileBackMaterial);
+    backBody.castShadow = true;
+    backBody.receiveShadow = true;
+    const face = new THREE.Mesh(this.tileFaceGeometry, this.tileFrontMaterial);
     face.position.z = this.tileFrontZ + 0.003;
     face.visible = false;
     const back = new THREE.Mesh(this.tileFaceGeometry, this.tileBackMaterial);
     back.position.z = this.tileBackZ - 0.003;
     back.rotation.y = Math.PI;
-    group.add(body, face, back);
+    group.add(body, backBody, face, back);
+    body.userData.record = null;
+    backBody.userData.record = null;
     group.visible = false;
     this.scene.add(group);
 
     const record: TileRecord = {
       group,
       body,
+      backBody,
       face,
       back,
       active: false,
@@ -748,6 +783,7 @@ export class TableScene {
     record.active = true;
     record.group.visible = true;
     record.body.userData.record = record;
+    record.backBody.userData.record = record;
     record.face.userData.record = record;
     return record;
   }
@@ -760,6 +796,7 @@ export class TableScene {
     record.playable = false;
     record.pickable = false;
     record.body.userData.record = null;
+    record.backBody.userData.record = null;
     record.face.userData.record = null;
     this.freeTiles.push(record);
   }

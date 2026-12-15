@@ -60,6 +60,34 @@ describe('3D layout', () => {
     expect(visibleWallKeys(0).size).toBe(14);
   });
 
+  it('maps the 7 dead-wall stacks to 2 rinshan + 5 dora/ura pairs like Shan._pai', () => {
+    const dead = getWallSlots().filter((slot) => slot.isDead);
+    expect(dead).toHaveLength(14);
+    expect(new Set(dead.map((slot) => slot.stack)).size).toBe(LAYOUT.wallDeadStacks);
+    expect(new Set(dead.map((slot) => slot.deadIndex)).size).toBe(14);
+    const rinshan = dead.filter((slot) => slot.stack < LAYOUT.wallDoraStackStart);
+    expect(rinshan.map((slot) => slot.deadIndex).sort()).toEqual([0, 1, 2, 3]);
+    const dora = dead.filter((slot) => slot.level === 1 && slot.stack >= LAYOUT.wallDoraStackStart);
+    const ura = dead.filter((slot) => slot.level === 0 && slot.stack >= LAYOUT.wallDoraStackStart);
+    expect(dora.map((slot) => slot.deadIndex).sort((a, b) => a - b)).toEqual([4, 5, 6, 7, 8]);
+    expect(ura.map((slot) => slot.deadIndex).sort((a, b) => a - b)).toEqual([9, 10, 11, 12, 13]);
+  });
+
+  it('depletes live tiles from the break next to the dead wall, around the table', () => {
+    const visible = visibleWallKeys(70);
+    const live = getWallSlots().filter((slot) => !slot.isDead);
+    const remaining = live.filter((slot) => visible.has(slot.key));
+    expect(remaining).toHaveLength(70);
+    expect(Math.min(...remaining.map((slot) => slot.liveOrder))).toBe(52);
+    expect(Math.max(...remaining.map((slot) => slot.liveOrder))).toBe(121);
+    expect(visible.has('wall:0:9:1')).toBe(false);
+    expect(visible.has('wall:0:0:0')).toBe(false);
+    expect(visible.has('wall:0:9:0')).toBe(false);
+    expect(visible.has('wall:3:16:1')).toBe(false);
+    expect(visible.has('wall:1:0:0')).toBe(true);
+    expect(getWallSlots().filter((slot) => slot.isDead).every((slot) => visible.has(slot.key))).toBe(true);
+  });
+
   it('places hand, drawn tile, river, and melds in the expected local areas', () => {
     const left = handTilePosition(0, 0, 13, false);
     const right = handTilePosition(0, 12, 13, false);
@@ -102,8 +130,8 @@ describe('3D layout', () => {
       honba: 0,
       riichiSticks: 0,
       remainingTiles: 70,
-      doraIndicators: ['m1'],
-      doraTiles: ['m2'],
+      doraIndicators: ['m1', 'p2'],
+      doraTiles: ['m2', 'p3'],
       players,
       turnPlayerId: 0,
       message: '',
@@ -118,5 +146,17 @@ describe('3D layout', () => {
     expect(slots.filter((slot) => slot.kind === 'river')).toHaveLength(1);
     expect(slots.filter((slot) => slot.pickable)).toHaveLength(3);
     expect(slots.filter((slot) => slot.kind === 'back').every((slot) => slot.code === null)).toBe(true);
+
+    const faceNormal = new THREE.Vector3(0, 0, 1);
+    const dora1 = slots.find((slot) => slot.key === 'wall:0:12:1')!;
+    const dora2 = slots.find((slot) => slot.key === 'wall:0:13:1')!;
+    const hiddenDora = slots.find((slot) => slot.key === 'wall:0:14:1')!;
+    const ura = slots.find((slot) => slot.key === 'wall:0:12:0')!;
+    expect(dora1.code).toBe('m1');
+    expect(dora2.code).toBe('p2');
+    expect(hiddenDora.code).toBeNull();
+    expect(ura.code).toBeNull();
+    expect(faceNormal.clone().applyQuaternion(dora1.quaternion).y).toBeCloseTo(1, 5);
+    expect(faceNormal.clone().applyQuaternion(hiddenDora.quaternion).y).toBeCloseTo(-1, 5);
   });
 });

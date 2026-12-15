@@ -30,6 +30,12 @@ export const LAYOUT = {
   consoleHalf: 1.6,
   wallDeadTiles: 14,
   wallLiveTiles: 122,
+  /** 座位 0 右端 7 墩为王牌：stack 10..11 岭上牌，stack 12..16 宝牌/里宝牌。 */
+  wallDeadStackStart: 10,
+  wallDeadStacks: 7,
+  wallRinshanStacks: 2,
+  wallDoraStackStart: 12,
+  wallDoraStacks: 5,
 } as const;
 
 /** 座位 0=下方（本地玩家），1=右，2=上方，3=左。 */
@@ -130,13 +136,22 @@ export interface WallSlot {
   index: number;
   isDead: boolean;
   liveOrder: number;
+  /** 内核 Shan._pai 中的下标（0..13 王牌，14..135 活牌）；-1 表示未使用。 */
+  deadIndex: number;
   position: [number, number, number];
   quaternion: THREE.Quaternion;
 }
 
 let cachedWallSlots: WallSlot[] | null = null;
 
-/** 136 张牌山槽位：四家各 17 墩 × 2 层；座位 0 的末端 7 墩（14 张）作为王牌。 */
+/**
+ * 136 张牌山槽位：四家各 17 墩 × 2 层。
+ * 王牌位于座位 0 右端 7 墩（stack 10..16），与内核 Shan._pai 的对应关系：
+ *   stack 10/11 = 岭上牌 4 张（内核索引 0..3，gangzimo 从 shift() 端取）；
+ *   stack 12..16 上层 = 宝牌表示牌 5 张（内核索引 4..8，baopai）；
+ *   stack 12..16 下层 = 里宝牌表示牌 5 张（内核索引 9..13，fubaopai）。
+ * 活牌消耗顺序从紧贴王牌的 stack 9 开始，绕桌一周，与内核 zimo() 从 pop() 端取牌一致。
+ */
 export function getWallSlots(): WallSlot[] {
   if (cachedWallSlots) return cachedWallSlots;
   const slots: WallSlot[] = [];
@@ -144,9 +159,15 @@ export function getWallSlots(): WallSlot[] {
   for (let seat = 0; seat < 4; seat++) {
     for (let stack = 0; stack < LAYOUT.wallStacks; stack++) {
       for (let level = 0; level < LAYOUT.wallLevels; level++) {
-        const isDead = seat === 0 && stack >= 10;
+        const isDead = seat === 0 && stack >= LAYOUT.wallDeadStackStart;
         const localX = (stack - (LAYOUT.wallStacks - 1) / 2) * LAYOUT.wallGap;
         const y = TILE.T / 2 + 0.012 + level * (TILE.T + 0.006);
+        let deadIndex = -1;
+        if (isDead) {
+          if (stack === LAYOUT.wallDeadStackStart) deadIndex = level === 1 ? 3 : 2;
+          else if (stack === LAYOUT.wallDeadStackStart + 1) deadIndex = level === 1 ? 1 : 0;
+          else deadIndex = level === 1 ? stack - 8 : stack - 3;
+        }
         slots.push({
           key: `wall:${seat}:${stack}:${level}`,
           seat,
@@ -155,6 +176,7 @@ export function getWallSlots(): WallSlot[] {
           index,
           isDead,
           liveOrder: -1,
+          deadIndex,
           position: seatToWorld(seat, localX, y, LAYOUT.wallDist),
           quaternion: flatQuat(seat, 0, true),
         });
@@ -163,15 +185,20 @@ export function getWallSlots(): WallSlot[] {
     }
   }
 
-  // 活牌按「轮次」交错排列，保证余牌减少时四家牌山均衡缩短。
-  let liveOrder = 0;
-  for (let round = 0; round < LAYOUT.wallStacks * LAYOUT.wallLevels; round++) {
-    for (let seat = 0; seat < 4; seat++) {
-      const stack = Math.floor(round / 2);
-      const level = round % 2;
-      const slot = slots.find((s) => s.seat === seat && s.stack === stack && s.level === level);
-      if (slot && !slot.isDead) slot.liveOrder = liveOrder++;
-    }
+  // 活牌消耗顺序：座位 0 从紧贴王牌的 stack 9 向 stack 0，再依次经座位 3 → 2 → 1，
+  // 每个座位从 stack 16 向 stack 0，同一墩先上层后下层；最后回到王牌另一端。
+  const drawOrder: string[] = [];
+  const add = (seat: number, stack: number) => {
+    drawOrder.push(`wall:${seat}:${stack}:1`);
+    drawOrder.push(`wall:${seat}:${stack}:0`);
+  };
+  for (let stack = LAYOUT.wallDeadStackStart - 1; stack >= 0; stack--) add(0, stack);
+  for (const seat of [3, 2, 1]) {
+    for (let stack = LAYOUT.wallStacks - 1; stack >= 0; stack--) add(seat, stack);
+  }
+  const orderMap = new Map(drawOrder.map((key, index) => [key, index]));
+  for (const slot of slots) {
+    if (!slot.isDead) slot.liveOrder = orderMap.get(slot.key) ?? -1;
   }
   cachedWallSlots = slots;
   return slots;
@@ -180,8 +207,9 @@ export function getWallSlots(): WallSlot[] {
 export function visibleWallKeys(remainingTiles: number): Set<string> {
   const keys = new Set<string>();
   const remaining = Math.max(0, Math.min(LAYOUT.wallLiveTiles, remainingTiles));
+  const consumed = LAYOUT.wallLiveTiles - remaining;
   for (const slot of getWallSlots()) {
-    if (slot.isDead || slot.liveOrder < remaining) keys.add(slot.key);
+    if (slot.isDead || slot.liveOrder >= consumed) keys.add(slot.key);
   }
   return keys;
 }
@@ -233,13 +261,28 @@ export function buildTileSlots(view: TableView): TileSlot[] {
   const wallKeys = visibleWallKeys(view.remainingTiles);
   for (const wall of getWallSlots()) {
     if (!wallKeys.has(wall.key)) continue;
+    let code: string | null = null;
+    let quaternion = wall.quaternion;
+    // 王牌 5 墩的上层是宝牌表示牌：按内核 baopai 顺序翻开显示，里宝牌与未翻开的仍背朝上。
+    if (
+      wall.isDead &&
+      wall.level === 1 &&
+      wall.stack >= LAYOUT.wallDoraStackStart &&
+      wall.deadIndex >= 4
+    ) {
+      const index = wall.deadIndex - 4;
+      if (index < view.doraIndicators.length) {
+        code = view.doraIndicators[index];
+        quaternion = flatQuat(wall.seat, 0, false);
+      }
+    }
     slots.push({
       key: wall.key,
       kind: 'wall',
       seat: wall.seat,
-      code: null,
+      code,
       position: wall.position,
-      quaternion: wall.quaternion,
+      quaternion,
       order: wall.liveOrder >= 0 ? wall.liveOrder : wall.index,
     });
   }

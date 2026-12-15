@@ -3,7 +3,7 @@
 > 在浏览器里打一场真正的 3D 立直麻将：WebGPU 优先，WebGL2 自动回退。
 
 **当前状态：核心、2D 测试台与 3D 自动麻将桌已实现（默认 3D，WebGPU 优先 / WebGL2 回退）。**  
-已接入 `@kobalab/majiang-core` + `@kobalab/majiang-ai`，完成人类操作提示、局间暂停、结算、2D 测试台，以及 3D 自动麻将桌（牌山/手牌/牌河/副露/中央控制台/骰子/立直棒/自动发牌动画/可点击 3D 手牌；牌面使用 [lietxia/mahjong_graphic](https://github.com/lietxia/mahjong_graphic) 的 SVG，牌体为金属 PBR 材质），并通过 22 个测试与生产构建。完整的调研与选型见 [docs/tech-stack.md](docs/tech-stack.md)；炫酷 3D 表现路线见 [docs/visual-tech-route.md](docs/visual-tech-route.md)。
+已接入 `@kobalab/majiang-core` + `@kobalab/majiang-ai`，完成人类操作提示、局间暂停、结算、2D 测试台，以及 3D 自动麻将桌（牌山/手牌/牌河/副露/中央控制台/骰子/立直棒/自动发牌动画/可点击 3D 手牌；牌面使用 [lietxia/mahjong_graphic](https://github.com/lietxia/mahjong_graphic) 的 SVG，牌体为前银白后纯绿的双层金属 PBR 材质），并通过 25 个测试与生产构建。完整的调研与选型见 [docs/tech-stack.md](docs/tech-stack.md)；炫酷 3D 表现路线见 [docs/visual-tech-route.md](docs/visual-tech-route.md)；本轮修正调查与实施记录见 [handoff.md](handoff.md)。
 
 ## 当前可玩内容（3D 自动麻将桌 + 2D 测试台）
 
@@ -12,13 +12,14 @@
 - **3D 操作**：点击 3D 手牌切牌（悬停抬起、可打牌高亮）；拖动旋转、滚轮缩放、双击或按钮复位；右下角 HUD 操作按钮与 2D 相同。
 - **自动演出**：开局牌山展开 + 骰子动画 + 手牌从牌山飞出；摸牌从牌山飞出；切牌从手牌飞入牌河；鸣牌飞入副露；立直宣言牌横置；局间/终局过渡。
 - **3D 渲染**：Three.js `WebGPURenderer`，WebGPU 可用时走 WebGPU，否则自动回退 WebGL2；HUD 显示当前后端，可在 3D/2D 间切换。
-- **牌面与材质**：牌面使用 `lietxia/mahjong_graphic` 的透明背景 SVG；3D 牌体为带 PMREM 环境反射的金属 PBR 材质（银色牌体、金属绿牌背），2D/3D 共用同一套牌面图形。
+- **牌面与材质**：牌面使用 `lietxia/mahjong_graphic` 的透明背景 SVG；3D 牌体为前银白后纯绿的双层金属 PBR 材质（侧面半白半绿，符合实体牌结构），带 PMREM 环境反射；2D/3D 共用同一套牌面图形。
+- **王牌与牌山**：王牌为座位 0 右端 7 墩 × 2 层 = 14 张（2 墩岭上牌 + 5 墩宝牌/里宝牌），已翻开的宝牌表示牌正面朝上显示；活牌从开门处沿桌绕行消耗，顺序与内核 `Shan` 一致。
 - **操作提示**：立直（金色高亮选择要立直的牌）、自摸、荣和、吃、碰、明杠/暗杠/加杠、抢杠、九种九牌、跳过。
 - 显示四家分数、自风/庄家、手牌/对手暗牌、牌河、副露、宝牌表示牌与当前宝牌、余牌、本场、供托。
 - 每局结束弹出结算（役种、符/番、本局收支、当前点数）；点击「继续」进入下一局；终局显示顺位、最终点数与顺位点。
 - 可切换东风战/半庄与 AI 速度；「新对局」会生成并显示随机种子。
 - 种子牌山：同一 seed + 同一操作序列可复现同一局；AI 本身不使用随机数。
-- **2D 测试台保留**：可切换回 CSS 文字牌面的 2D 快速验证界面，用于调试/降级；规则、提示、结算与 3D 共用同一适配层。
+- **2D 测试台保留并改版**：可切换回 2D 界面，用于调试/降级；布局参考 [kobalab/Majiang](https://github.com/kobalab/Majiang) 与雀魂改为「中央毡面 + 四边座位」，牌河每 6 张分组、立直宣言牌横置、宝牌 sm 尺寸、余牌大数字；规则、提示、结算与 3D 共用同一适配层。
 - 当前 3D 是**程序化低模原型**：桌体/控制台/骰子为程序化几何，桌布/控制台/骰子为 CanvasTexture；牌面使用 `mahjong_graphic` 的透明背景 SVG，牌体为带环境反射的金属材质；无外部 3D 模型，无 Bloom/SSR/TSL 粒子与音效（下一阶段）。
 
 ## 这是什么
@@ -259,7 +260,7 @@ npm run build     # 类型检查 + 生产构建
 ## 开发环境
 
 - **推荐基线**：Node.js 26 LTS（或 24 LTS）；当前机器为 Node `v27.0.0-alpha.0.0.0` + npm 12.2.3，`pnpm` 命令不可用，因此当前用 npm 单包运行。Vite 8 要求 Node `^20.19.0 || >=22.12.0`。
-- **已验证**：`npm test` 共 8 个测试文件、22 个测试通过（含完整东风战自动对局、HumanPlayer 合法操作提示、3D 布局数学、模拟渲染器下的 TableScene 初始化/同步/WebGL2 回退、37 张 SVG 资产完整性、组件服务端渲染、jsdom 交互）；`npm run build` 通过（主包约 318 KB / gzip 98 KB；3D 动态 chunk 约 875 KB / gzip 239 KB；CSS 约 17.6 KB / gzip 4.6 KB）；`npm run dev` 可正常返回页面、3D 模块与 SVG 牌面（HTTP 200）。
+- **已验证**：`npm test` 共 8 个测试文件、25 个测试通过（含完整东风战自动对局、HumanPlayer 合法操作提示、3D 布局数学与王牌分区/消耗顺序、模拟渲染器下的 TableScene 初始化/同步/WebGL2 回退、37 张 SVG 资产完整性、组件服务端渲染、牌河分组、jsdom 交互）；`npm run build` 通过（主包约 318 KB / gzip 98 KB；3D 动态 chunk 约 876 KB / gzip 239 KB；CSS 约 18.8 KB / gzip 5 KB）；`npm run dev` 可正常返回页面、3D 模块与 SVG 牌面（HTTP 200）。
 - **尚未验证**：真实浏览器 GPU 中的 3D 画面、光照/阴影/材质观感、WebGPU 与 WebGL2 实际帧率（当前沙箱无法启动 headless Chrome/Edge，仅做了模拟渲染器与 jsdom 测试）；半庄完整对局与全部边角规则；AI Worker。
 
 ## 已知限制（3D 自动麻将桌 / 2D 测试台）

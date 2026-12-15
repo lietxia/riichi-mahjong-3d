@@ -1,6 +1,9 @@
+import { Fragment } from 'react';
 import type { LegalPrompt, PlayerView } from '../core/types';
 import type { MeldView } from '../core/tiles';
 import { Tile } from './Tile';
+
+const RIVER_GROUP = 6;
 
 interface SeatPanelProps {
   player: PlayerView;
@@ -119,12 +122,10 @@ export function SeatPanel({
             <span className="muted">—</span>
           ) : (
             player.discards.map((discard, index) => (
-              <Tile
-                key={`${discard.code}-${index}`}
-                code={discard.code}
-                size="xs"
-                riichi={discard.riichi}
-              />
+              <Fragment key={`${discard.code}-${index}`}>
+                {index > 0 && index % RIVER_GROUP === 0 && <span className="river__break" aria-hidden="true" />}
+                <Tile code={discard.code} size="xs" riichi={discard.riichi} />
+              </Fragment>
             ))
           )}
         </div>

@@ -1,6 +1,8 @@
 # Handoff：3D 麻将桌三项视觉修正（调查结论 + 实施指引）
 
 > 生成时间：2026-12-15（Asia/Shanghai）
+>
+> **实施状态更新（同日）**：三项 3D 修正已实施并通过测试（见文末“已实施修正”）；2D 界面也按调研重做（中央毡面 + 四边座位、牌河 6 张分组、立直牌横置、宝牌 sm 尺寸、余牌大数字、尺寸阶梯修正、按钮层级）。真实浏览器视觉仍待人工确认。
 > 本轮**只做调查与交接，不改逻辑代码**。中途尝试写入的王牌布局代码已回退，`src/render/layout.ts` 与 `src/render/layout.test.ts` 恢复到调查前状态（`npx tsc --noEmit` 与 `npx vitest run src/render/layout.test.ts` 均通过）。
 > 交接对象：下一位继续实现 3D 视觉的 agent / 会话。请按本文第 3 节逐项实施，并用第 5 节的测试验证。
 
@@ -149,3 +151,24 @@
 - https://threejs.org/docs/pages/MeshStandardMaterial.html
 - https://threejs.org/manual/pages/webgpurenderer
 - https://stackoverflow.com/questions/43493206/metal-material-with-meshstandardmaterial-in-three-js
+
+---
+
+## 8. 已实施修正（2026-12-15）
+
+### 3D 三项
+
+- **金属亮度**（`TableScene.ts`）：PMREM 环境背景 `0x0a1210 → 0x39463f`，顶光强度 `2.4 → 6.5`、侧光 `1.3~1.7 → 3.2~4.0`；`scene.environmentIntensity 0.95 → 1.65`；`toneMappingExposure 1.08 → 1.38`；牌体基色 `0xdfe4ea → 0xf7f9fb`、`metalness 0.9 → 0.68`、`envMapIntensity 1.15 → 1.6`，加极低 `emissive` 抬暗部。
+- **双色牌体**（`TableScene.ts`）：`createTileGeometry()` 改为 `createTileSlabGeometry(thickness, bevel)`，拆成前白后绿两片半厚 slab（各 `TILE.T/2`，bevel 0.022），前片银白金属、后片纯绿 `0x0f9b63`（`metalness 0.42`）；牌背平面用纯绿材质，侧面自然形成半白半绿。`TileRecord` 增加 `backBody`。
+- **王牌布局**（`layout.ts`）：`LAYOUT` 增加 `wallDeadStackStart/stacks/rinshanStacks/doraStackStart/doraStacks`；`WallSlot` 增加 `deadIndex`；按内核 `Shan._pai` 建立映射（岭上 0..3、宝牌 4..8、里宝牌 9..13）；活牌消耗顺序改为从紧贴王牌的座位 0 stack 9 开始，经 3→2→1 绕桌一周；`buildTileSlots()` 让已翻开的宝牌表示牌（王牌 5 墩上层）显示牌面并朝上，里宝牌与未翻开仍背面；`TableScene.setupTable()` 在王牌下加金色标记带。
+- 新增 2 个布局测试（王牌分区映射、消耗顺序）与宝牌朝上断言；全量 25 测试通过。
+
+### 2D 界面（联网参考后重做）
+
+参考来源：[kobalab/Majiang](https://github.com/kobalab/Majiang)（MIT，DOM 牌桌、河 6 张分组、立直牌旋转、摸切降透明）、[majsoul-vision](https://github.com/sdtafxy/majsoul-vision)（雀魂几何）、[saki-mahjong](https://github.com/chaseyun-ai/saki-mahjong)（2D/2.5D/3D 与大字演出）、[kobalab UI 设计系列](https://blog.kobalab.net/entry/2026/04/09/081902)。
+
+- `styles.css .table`：3 列卡片网格 → 毡面牌桌（深绿径向渐变 + 双金边 + 内阴影），四座位围桌；底部玩家用 `column-reverse` 让牌河朝内、手牌朝外。
+- `SeatPanel.tsx`：牌河每 6 张插入 `.river__break`；`.river__tiles .tile--riichi` 旋转 90°（立直宣言牌横置）。
+- `CenterPanel.tsx` / `styles.css`：宝牌表示牌 xs → sm，余牌改「大数字 + 小字」；中央面板缩为毡面上方紧凑 HUD；操作按钮加金底层级与淡入。
+- `styles.css`：牌尺寸阶梯修正为 xs22 / sm28 / md40 / lg50（原 md > lg 倒挂）；手牌 gap 5→8、摸牌分隔 8→14；对手暗牌 gap 3→2；移动端断点保留堆叠布局。
+- 新增牌河分组的 SSR 单测；全量 25 测试通过。

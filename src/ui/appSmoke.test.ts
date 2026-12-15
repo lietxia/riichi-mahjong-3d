@@ -3,6 +3,7 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { disposeGame, startNewGame } from '../game/controller';
 import { useGameStore } from '../game/store';
+import type { PlayerView } from '../core/types';
 import { CenterPanel } from './CenterPanel';
 import { SeatPanel } from './SeatPanel';
 
@@ -80,5 +81,32 @@ describe('App smoke', () => {
     } finally {
       disposeGame();
     }
+  });
+
+  it('groups river tiles in rows of six and rotates riichi declarations', () => {
+    const player: PlayerView = {
+      id: 0,
+      name: '你',
+      seatWind: '东',
+      isDealer: true,
+      isTurn: true,
+      score: 25000,
+      riichi: false,
+      hand: [],
+      drawn: null,
+      handBacks: 0,
+      melds: [],
+      discards: Array.from({ length: 7 }, (_, index) => ({
+        code: 'm1',
+        riichi: index === 0,
+        index,
+      })),
+    };
+    const html = renderToString(
+      createElement(SeatPanel, { player, position: 'bottom', isHuman: true }),
+    );
+    expect(html.match(/river__break/g)).toHaveLength(1);
+    expect(html).toContain('river__tiles');
+    expect(html).toContain('tile--riichi');
   });
 });
